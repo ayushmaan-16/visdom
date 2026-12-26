@@ -63,29 +63,31 @@ const ApiProvider = ({ children }) => {
       return;
     }
 
+    let socket;
+    const _onMessage = (event) => {
+      if (_socket.current === socket) handleMessage(event);
+    };
     const _onConnect = () => {
+      if (_socket.current !== socket) return;
       setConnected(true);
     };
     const _onDisconnect = () => {
-      // Silent cleanup - logging handled by event handlers
-      apiHandlers.current.onDisconnect(_socket);
+      // Setup may fail before the dashboard receives its registration. The
+      // connection owner must clear its ref without waiting for a mounted UI.
+      if (_socket.current !== socket) return;
+      _socket.current = null;
       setConnected(false);
     };
 
     // eslint-disable-next-line no-undef
     if (USE_POLLING) {
-      const poller = new Poller(
+      socket = new Poller(
         correctPathname,
-        handleMessage,
+        _onMessage,
         _onConnect,
-        () => {
-          // Setup can fail before the dashboard receives its registration.
-          if (_socket.current !== poller) return;
-          _socket.current = null;
-          setConnected(false);
-        }
+        _onDisconnect
       );
-      _socket.current = poller;
+      _socket.current = socket;
       return;
     }
 
@@ -99,9 +101,9 @@ const ApiProvider = ({ children }) => {
 
     const wsUrl = ws_protocol + '://' + url.host + correctPathname() + 'socket';
 
-    var socket = new WebSocket(wsUrl);
+    socket = new WebSocket(wsUrl);
 
-    socket.onmessage = handleMessage;
+    socket.onmessage = _onMessage;
     socket.onopen = _onConnect;
     socket.onerror = (event) => {
       // Log error but don't call _onDisconnect here (let onclose handle it)
@@ -129,9 +131,11 @@ const ApiProvider = ({ children }) => {
 
   // Close the server connection and reset the _socket ref
   const disconnect = () => {
-    if (_socket.current) {
-      _socket.current.close();
-      _socket.current = null;
+    const socket = _socket.current;
+    if (socket) {
+      socket.close();
+      if (_socket.current === socket) _socket.current = null;
+      setConnected(false);
     }
   };
 
@@ -161,6 +165,13 @@ const ApiProvider = ({ children }) => {
     var cmd = JSON.parse(evt.data);
     switch (cmd.command) {
       case 'register':
+        if (
+          _socket.current instanceof Poller &&
+          sessionInfo.id &&
+          sessionInfo.id !== cmd.data
+        ) {
+          apiHandlers.current.onPollingReconnect();
+        }
         setSessionInfo((prev) => ({
           ...prev,
           id: cmd.data,
@@ -214,7 +225,12 @@ const ApiProvider = ({ children }) => {
   };
 
   // we need to update the socket-callback so that we have an up-to date state
-  if (_socket.current) _socket.current.onmessage = handleMessage;
+  if (_socket.current) {
+    const socket = _socket.current;
+    socket.onmessage = (event) => {
+      if (_socket.current === socket) handleMessage(event);
+    };
+  }
 
   // --------------- //
   // API send events //

@@ -1249,17 +1249,20 @@ const App = () => {
   );
   let connectionIndicator = <ConnectionIndicator onClick={toggleOnlineState} />;
 
-  const onDisconnect = (_socket) => {
-    // check if is mounted. error can appear on unmounted component
-    if (mounted.current) {
-      callbacks.current.push(() => {
-        _socket.current = null;
-      });
-    }
-  };
-
   const onCloseMessage = closePane;
+  const onPollingReconnect = () => {
+    clearTimeout(_timeoutID.current);
+    _timeoutID.current = null;
+    _pendingPanes.current = [];
+    _pendingPanesVersions.current = {};
+    _envReloadInFlight.current = false;
+    const next = { ...latestRef.current.storeData, panes: {}, layout: [] };
+    latestRef.current.storeData = next;
+    setStoreData(next);
+    setFocusedPaneID(null);
+  };
   apiHandlers.current = {
+    onPollingReconnect,
     onWindowMessage,
     onLayoutMessage,
     onReloadMessage,
@@ -1268,7 +1271,6 @@ const App = () => {
     onTagsSync,
     onCloseMessage,
     onUndoState,
-    onDisconnect,
   };
 
   return (
